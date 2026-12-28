@@ -1,0 +1,537 @@
+import {
+  backoffMs,
+  createFeed,
+  createPacer,
+  formatCount,
+  isRateLimit,
+  normalizeMinStars,
+  searchUrl,
+  sliderToStars,
+  starsToSlider,
+} from "./feed.js";
+
+const PRESETS = [0, 10, 100, 1000, 10_000, 50_000];
+const LANGUAGE_COLORS = {
+  JavaScript: "#f1e05a",
+  TypeScript: "#3178c6",
+  Python: "#3572a5",
+  Go: "#00add8",
+  Rust: "#dea584",
+  Ruby: "#701516",
+  Java: "#b07219",
+  "C++": "#f34b7d",
+  C: "#8aa0b4",
+  "C#": "#178600",
+  PHP: "#4f5d95",
+  Swift: "#f05138",
+  Kotlin: "#a97bff",
+  Dart: "#00b4ab",
+  HTML: "#e34c26",
+  CSS: "#8260b0",
+  Shell: "#89e051",
+  Vue: "#41b883",
+  "Jupyter Notebook": "#da5b0b",
+};
+
+const grid = document.querySelector("#grid");
+const countEl = document.querySelector("#count");
+const statusText = document.querySelector("#status-text");
+const statusLive = document.querySelector("#status-live");
+const statusAction = document.querySelector("#status-action");
+const slider = document.querySelector("#star-slider");
+const starValue = document.querySelector("#star-value");
+const numberInput = document.querySelector("#star-number");
+const newWalk = document.querySelector("#new-walk");
+const presetButtons = [...document.querySelectorAll("[data-stars]")];
+
+const pacer = createPacer();
+const sessions = new Map();
+let active = null;
+let commitTimer = 0;
+let statusKind = "";
+
+const initialStars = readInitialStars();
+syncControls(initialStars, "init");
+activate(initialStars);
+
+slider.addEventListener("input", () => {
+  const stars = sliderToStars(slider.value);
+  syncControls(stars, "slider");
+  scheduleCommit(stars);
+});
+
+numberInput.addEventListener("input", () => {
+  if (numberInput.value.trim() === "") return;
+  const stars = normalizeMinStars(numberInput.value);
+  syncControls(stars, "number");
+  scheduleCommit(stars);
+});
+
+numberInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    commitNow(normalizeMinStars(numberInput.value));
+  }
+});
+
+for (const button of presetButtons) {
+  button.addEventListener("click", () => {
+    commitNow(normalizeMinStars(button.dataset.stars));
+  });
+}
+
+newWalk.addEventListener("click", () => {
+  if (!active) return;
+  sessions.delete(active.feed.minStars);
+  const stars = active.feed.minStars;
+  active = null;
+  activate(stars);
+});
+
+document.querySelector("#filter").addEventListener("submit", (event) => {
+  event.preventDefault();
+  commitNow(normalizeMinStars(numberInput.value));
+});
+
+const observer = new IntersectionObserver((entries) => {
+  if (entries.some((entry) => entry.isIntersecting)) pump();
+}, { rootMargin: "600px 0px" });
+observer.observe(document.querySelector("#sentinel"));
+
+function readInitialStars() {
+  const params = new URLSearchParams(location.search);
+  if (!params.has("min")) return 0;
+  return normalizeMinStars(params.get("min"));
+}
+
+function scheduleCommit(stars) {
+  clearTimeout(commitTimer);
+  commitTimer = setTimeout(() => activate(stars), 300);
+}
+
+function commitNow(stars) {
+  clearTimeout(commitTimer);
+  activate(stars);
+}
+
+function activate(stars) {
+  const minStars = normalizeMinStars(stars);
+  syncControls(minStars, "commit");
+  writeUrl(minStars);
+  document.title = minStars === 0
+    ? "Repo Walk — random public GitHub repositories"
+    : `Repo Walk — ${formatCount(minStars)}+ stars`;
+  const session = sessionFor(minStars);
+  const changed = session !== active;
+  active = session;
+  if (changed) {
+    session.paused = false;
+    session.rendered = 0;
+    grid.replaceChildren();
+    if (session.items.length) renderChunk(session, 24);
+    else showSkeletons();
+    updateCount(session);
+    window.scrollTo(0, 0);
+  }
+  pump();
+}
+
+function sessionFor(minStars) {
+  let session = sessions.get(minStars);
+  if (!session) {
+    session = {
+      feed: createFeed(minStars),
+      items: [],
+      rendered: 0,
+      busy: false,
+      paused: false,
+      networkErrors: 0,
+    };
+    sessions.set(minStars, session);
+  }
+  return session;
+}
+
+function syncControls(stars, source) {
+  starValue.textContent = stars === 0 ? "Any" : formatCount(stars);
+  slider.setAttribute("aria-valuetext", stars === 0 ? "Any number of stars" : `${formatCount(stars)} stars`);
+  if (source !== "slider") slider.value = String(starsToSlider(stars));
+  slider.style.setProperty("--fill", `${slider.value}%`);
+  if (source !== "number") numberInput.value = String(stars);
+  for (const button of presetButtons) {
+    button.setAttribute("aria-pressed", String(Number(button.dataset.stars) === stars));
+  }
+}
+
+function writeUrl(stars) {
+  const params = new URLSearchParams(location.search);
+  params.set("min", String(stars));
+  const next = `${location.pathname}?${params.toString()}`;
+  try {
+    history.replaceState(null, "", next);
+  } catch {
+    /* file:// and some embedded previews disallow history updates. */
+  }
+}
+
+async function pump() {
+  const session = active;
+  if (!session || session.busy) return;
+  session.busy = true;
+  try {
+    await run(session);
+  } finally {
+    session.busy = false;
+    if (active === session && needsMore(session)) pump();
+  }
+}
+
+async function run(session) {
+  while (active === session) {
+    while (active === session && session.rendered < session.items.length && shouldGrow(session)) {
+      renderChunk(session, 12);
+      await nextFrame();
+    }
+    if (active !== session) return;
+    if (session.feed.exhausted && session.rendered >= session.items.length) {
+      setStatus("done", session.items.length
+        ? "That's every matching repository this walk can still reach. Lower the star minimum to keep going."
+        : "No public repositories turned up for that star minimum.");
+      return;
+    }
+    if (!shouldFetch(session)) {
+      if (session.rendered > 0) setStatus("idle", "");
+      return;
+    }
+    if (session.items.length === 0 && session.feed.emptyStreak >= 6) {
+      session.paused = true;
+      setStatus("empty", "Those random slices didn't match yet. GitHub may just be sparse at this minimum.", {
+        label: "Keep looking",
+        onClick: () => {
+          session.feed.retry();
+          session.paused = false;
+          session.networkErrors = 0;
+          setStatus("searching", "Searching GitHub…");
+          pump();
+        },
+      });
+      return;
+    }
+    if (!pacer.tryConsume()) {
+      const seconds = Math.max(1, Math.ceil(pacer.msUntilReady() / 1000));
+      const waiting = session.items.length
+        ? `More repositories are on the way. Next search in ${seconds}s.`
+        : `GitHub's search limit is close. Trying again in ${seconds}s.`;
+      setStatus("waiting", waiting);
+      await sleep(Math.min(1000, Math.max(250, pacer.msUntilReady())));
+      continue;
+    }
+    setStatus("searching", session.items.length ? "Looking further along the walk…" : "Searching GitHub…");
+    try {
+      const fresh = await requestRepos(session);
+      if (active !== session) return;
+      session.networkErrors = 0;
+      session.items.push(...fresh);
+    } catch (error) {
+      if (active !== session) return;
+      if (error && error.rateLimit) {
+        setStatus("waiting", "GitHub asked this browser to slow down. The walk continues on its own.");
+        continue;
+      }
+      session.networkErrors += 1;
+      if (session.networkErrors >= 4) {
+        session.paused = true;
+        setStatus("error", "Couldn't reach GitHub after several tries.", {
+          label: "Try again",
+          onClick: () => {
+            session.paused = false;
+            session.networkErrors = 0;
+            pump();
+          },
+        });
+        return;
+      }
+      setStatus("error", error && error.name === "TimeoutError"
+        ? "GitHub took too long to answer. Trying again…"
+        : "Couldn't reach GitHub. Trying again…");
+      await sleep(1500 * session.networkErrors);
+    }
+  }
+}
+
+function shouldGrow(session) {
+  if (session !== active || session.paused) return false;
+  if (session.rendered < 12) return true;
+  return sentinelOnScreen();
+}
+
+function shouldFetch(session) {
+  return shouldGrow(session) && session.rendered >= session.items.length && !session.feed.exhausted;
+}
+
+function needsMore(session) {
+  if (session.paused) return false;
+  if (session.rendered < session.items.length && shouldGrow(session)) return true;
+  return shouldFetch(session);
+}
+
+function sentinelOnScreen() {
+  const sentinel = document.querySelector("#sentinel");
+  const rect = sentinel.getBoundingClientRect();
+  return rect.top < window.innerHeight + 520;
+}
+
+async function requestRepos(session) {
+  const query = session.feed.plan();
+  let response;
+  try {
+    response = await fetch(searchUrl(query), {
+      headers: {
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch (error) {
+    session.feed.restore(query);
+    throw error;
+  }
+  const remaining = headerNumber(response, "x-ratelimit-remaining");
+  const reset = headerNumber(response, "x-ratelimit-reset");
+  const retryAfter = response.headers.get("retry-after");
+  let body = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+  const message = body && typeof body.message === "string" ? body.message : "";
+  if (isRateLimit({ status: response.status, message, remaining })) {
+    session.feed.restore(query);
+    const waitMs = backoffMs({
+      status: response.status,
+      message,
+      remaining,
+      resetEpochSec: reset,
+      retryAfter,
+      now: Date.now(),
+    });
+    pacer.blockUntil(Date.now() + waitMs);
+    const error = new Error(message || "GitHub rate limit");
+    error.rateLimit = true;
+    error.waitMs = waitMs;
+    throw error;
+  }
+  if (!response.ok) {
+    session.feed.observe(query, { total_count: 0, items: [] });
+    if (response.status === 422 || response.status >= 500) return [];
+    throw new Error(message || `GitHub search failed (${response.status})`);
+  }
+  if (remaining === 0 && reset) pacer.blockUntil(reset * 1000 + 1000);
+  return session.feed.observe(query, body || {});
+}
+
+function renderChunk(session, count) {
+  if (session !== active) return;
+  const end = Math.min(session.items.length, session.rendered + count);
+  if (end <= session.rendered) return;
+  if (session.rendered === 0) grid.replaceChildren();
+  const fragment = document.createDocumentFragment();
+  for (let i = session.rendered; i < end; i += 1) fragment.append(renderCard(session.items[i]));
+  grid.append(fragment);
+  session.rendered = end;
+  updateCount(session);
+}
+
+function showSkeletons() {
+  grid.replaceChildren();
+  for (let i = 0; i < 6; i += 1) {
+    const skeleton = document.createElement("div");
+    skeleton.className = "skeleton";
+    skeleton.setAttribute("aria-hidden", "true");
+    grid.append(skeleton);
+  }
+}
+
+function updateCount(session) {
+  const shown = session.rendered;
+  const min = session.feed.minStars;
+  const filter = min === 0 ? "any star count" : `at least ${formatCount(min)} ${min === 1 ? "star" : "stars"}`;
+  countEl.textContent = shown === 0
+    ? `Looking for repositories with ${filter}.`
+    : `${formatCount(shown)} ${shown === 1 ? "repository" : "repositories"} · ${filter}`;
+}
+
+function renderCard(repo) {
+  const link = document.createElement("a");
+  link.className = "card";
+  link.href = repo.url;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+
+  const top = document.createElement("div");
+  top.className = "card-top";
+  top.append(avatarElement(repo), nameBlock(repo));
+
+  const description = document.createElement("p");
+  description.className = repo.description ? "desc" : "desc muted";
+  description.textContent = repo.description || "No description provided.";
+
+  const meta = document.createElement("div");
+  meta.className = "meta";
+  meta.append(starElement(repo.stars));
+  if (repo.language) meta.append(languageElement(repo.language));
+  const updated = formatUpdated(repo.updatedAt);
+  if (updated) meta.append(metaText(updated));
+  if (repo.fork) meta.append(badge("Fork"));
+  if (repo.archived) meta.append(badge("Archived"));
+
+  link.append(top, description, meta);
+  if (repo.topics.length) {
+    const topics = document.createElement("ul");
+    topics.className = "topics";
+    for (const topic of repo.topics) {
+      const item = document.createElement("li");
+      item.textContent = topic;
+      topics.append(item);
+    }
+    link.append(topics);
+  }
+  return link;
+}
+
+function avatarElement(repo) {
+  if (!repo.avatar) return avatarFallback(repo.owner);
+  const image = document.createElement("img");
+  image.className = "avatar";
+  image.src = repo.avatar;
+  image.alt = "";
+  image.width = 36;
+  image.height = 36;
+  image.referrerPolicy = "no-referrer";
+  image.addEventListener("error", () => {
+    image.replaceWith(avatarFallback(repo.owner));
+  });
+  return image;
+}
+
+function avatarFallback(owner) {
+  const fallback = document.createElement("span");
+  fallback.className = "avatar-fallback";
+  fallback.setAttribute("aria-hidden", "true");
+  fallback.textContent = (owner || "?").slice(0, 1).toUpperCase();
+  return fallback;
+}
+
+function nameBlock(repo) {
+  const block = document.createElement("div");
+  block.className = "name-block";
+  const owner = document.createElement("p");
+  owner.className = "owner";
+  owner.textContent = repo.owner;
+  const name = document.createElement("h2");
+  name.className = "repo-name";
+  name.textContent = repo.name;
+  block.append(owner, name);
+  return block;
+}
+
+function starElement(count) {
+  const span = document.createElement("span");
+  span.className = "stars";
+  span.title = `${formatCount(count)} stars`;
+  span.append(starIcon(), document.createTextNode(` ${formatCount(count)}`));
+  const label = document.createElement("span");
+  label.className = "sr";
+  label.textContent = " stars";
+  span.append(label);
+  return span;
+}
+
+function languageElement(language) {
+  const span = document.createElement("span");
+  span.className = "language";
+  const dot = document.createElement("span");
+  dot.className = "dot";
+  dot.style.background = LANGUAGE_COLORS[language] || "#cbbbaa";
+  span.append(dot, document.createTextNode(language));
+  return span;
+}
+
+function metaText(text) {
+  const span = document.createElement("span");
+  span.textContent = text;
+  return span;
+}
+
+function badge(text) {
+  const span = document.createElement("span");
+  span.className = "badge";
+  span.textContent = text;
+  return span;
+}
+
+function starIcon() {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 20 20");
+  svg.setAttribute("aria-hidden", "true");
+  svg.classList.add("star-icon");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", "M10 1.8 12.4 7.1l5.8.5-4.4 3.7 1.4 5.6L10 14.2 4.8 16.9 6.2 11.3 1.8 7.6l5.8-.5L10 1.8Z");
+  path.setAttribute("fill", "currentColor");
+  svg.append(path);
+  return svg;
+}
+
+function formatUpdated(iso) {
+  const then = Date.parse(iso);
+  if (!Number.isFinite(then)) return "";
+  const days = Math.round((Date.now() - then) / 86_400_000);
+  if (days <= 0) return "Updated today";
+  if (days === 1) return "Updated yesterday";
+  if (days < 30) return `Updated ${days} days ago`;
+  if (days < 365) {
+    const months = Math.max(1, Math.round(days / 30));
+    return `Updated ${months} ${months === 1 ? "month" : "months"} ago`;
+  }
+  const years = Math.max(1, Math.round(days / 365));
+  return `Updated ${years} ${years === 1 ? "year" : "years"} ago`;
+}
+
+function setStatus(kind, text, action) {
+  statusText.textContent = text;
+  if (text && kind !== statusKind) {
+    statusKind = kind;
+    statusLive.textContent = text;
+  } else {
+    statusKind = kind;
+  }
+  statusAction.replaceChildren();
+  if (action) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "retry";
+    button.textContent = action.label;
+    button.addEventListener("click", action.onClick);
+    statusAction.append(button);
+  }
+}
+
+function showSkeletonsStatus() {
+  setStatus("searching", "Searching GitHub…");
+}
+
+function headerNumber(response, name) {
+  const value = Number(response.headers.get(name));
+  return Number.isFinite(value) ? value : null;
+}
+
+function nextFrame() {
+  return new Promise((resolve) => requestAnimationFrame(resolve));
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+showSkeletonsStatus();

@@ -1,0 +1,8 @@
+{
+  "name": "random-github-repo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/feed.test.mjs"
+  }
+}
