@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Repo Walk — random public GitHub repositories</title>
+  <meta name="description" content="Browse an endless random walk through public GitHub repositories and filter them by star count.">
+  <meta name="theme-color" content="#1c1714">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip" href="#grid">Skip to repositories</a>
+  <header class="hero">
+    <div class="wrap">
+      <p class="kicker">GitHub, unguided</p>
+      <h1>Repo Walk</h1>
+      <p class="lede">Scroll through public repositories chosen at random. Set a star minimum and the walk keeps going for as long as you do.</p>
+    </div>
+  </header>
+  <div class="filter-bar">
+    <form class="wrap filter" id="filter">
+      <div class="filter-main">
+        <div class="filter-label">
+          <label for="star-slider">Minimum stars</label>
+          <output id="star-value" for="star-slider">Any</output>
+        </div>
+        <input id="star-slider" type="range" min="0" max="100" value="0" step="1" aria-describedby="filter-help">
+        <div class="presets" role="group" aria-label="Star minimum presets">
+          <button type="button" data-stars="0" aria-pressed="true">Any</button>
+          <button type="button" data-stars="10">10+</button>
+          <button type="button" data-stars="100">100+</button>
+          <button type="button" data-stars="1000">1k+</button>
+          <button type="button" data-stars="10000">10k+</button>
+          <button type="button" data-stars="50000">50k+</button>
+        </div>
+      </div>
+      <div class="filter-side">
+        <label for="star-number">Exact minimum</label>
+        <input id="star-number" type="number" min="0" max="10000000" step="1" value="0" inputmode="numeric" autocomplete="off">
+        <button type="button" id="new-walk" class="text-button">New walk</button>
+      </div>
+      <p id="filter-help" class="help">Changing the minimum applies to the repositories that show up next. Switch back and the earlier walk is still there.</p>
+      <p id="count" class="count">Looking for repositories with any star count.</p>
+      <div class="status" id="status">
+        <p id="status-text">Searching GitHub…</p>
+        <div id="status-action"></div>
+      </div>
+      <p id="status-live" class="sr" aria-live="polite"></p>
+    </form>
+  </div>
+  <main class="wrap">
+    <noscript>
+      <p class="noscript">Repo Walk runs entirely in your browser and needs JavaScript to ask GitHub for repositories.</p>
+    </noscript>
+    <div class="grid" id="grid"></div>
+    <div class="sentinel" id="sentinel"></div>
+  </main>
+  <footer class="wrap">
+    <p>Uses GitHub's public search. No sign-in and no token. Unauthenticated search is limited to about ten requests a minute; the walk slows down and resumes on its own.</p>
+  </footer>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
