@@ -29,6 +29,8 @@ const LANGUAGES = [
   "Erlang", "F#", "R", "Dockerfile", "SCSS", "TeX", "Astro", "Svelte",
 ];
 
+export const FILTER_LANGUAGES = LANGUAGES;
+
 const SIZE_BUCKETS = [
   "size:0..2",
   "size:3..20",
@@ -49,6 +51,20 @@ export function normalizeMinStars(value) {
   const n = Math.floor(Number(value));
   if (!Number.isFinite(n) || n < 0) return 0;
   return Math.min(n, 10_000_000);
+}
+
+export function normalizeLanguage(value) {
+  return LANGUAGES.includes(value) ? value : "";
+}
+
+export function normalizePushedSince(value, now = new Date()) {
+  if (value == null || value === "") return null;
+  const date = value instanceof Date ? new Date(value.getTime()) : new Date(value);
+  if (!Number.isFinite(date.getTime())) return null;
+  const nowMs = now.getTime();
+  if (date.getTime() > nowMs) return null;
+  if (date.getTime() < EARLIEST_MS) return new Date(EARLIEST_MS);
+  return date;
 }
 
 export function sliderToStars(position) {
@@ -178,9 +194,14 @@ export function createFeed(minStars, options = {}) {
   const min = normalizeMinStars(minStars);
   const rng = options.rng || Math.random;
   const now = options.now || (() => new Date());
+  const language = normalizeLanguage(options.language);
+  const clock = now();
+  const pushedSince = normalizePushedSince(options.pushedSince, clock);
   const state = {
-    windowMinutes: initialWindowMinutes(min),
-    maxWindowMinutes: maxWindowMinutes(min),
+    windowMinutes: initialWindowMinutes(min, pushedSince, clock),
+    maxWindowMinutes: pushedSince
+      ? Math.max(1, (clock.getTime() - pushedSince.getTime()) / 60_000)
+      : maxWindowMinutes(min),
     preferWideStars: false,
     preferNarrowStars: false,
     extraChance: min >= 1000 ? 0.25 : min >= 10 ? 0.4 : 0.7,
@@ -198,9 +219,9 @@ export function createFeed(minStars, options = {}) {
       followUp = null;
       return next;
     }
-    let query = buildQuery(min, state, rng, now());
+    let query = buildQuery(min, state, rng, now(), language, pushedSince);
     for (let attempt = 0; attempt < 4 && state.recent.includes(query.q); attempt += 1) {
-      query = buildQuery(min, state, rng, now());
+      query = buildQuery(min, state, rng, now(), language, pushedSince);
     }
     state.recent.push(query.q);
     if (state.recent.length > 24) state.recent.shift();
@@ -218,7 +239,7 @@ export function createFeed(minStars, options = {}) {
     const fresh = [];
     for (const repo of shuffle(items, rng)) {
       const normalized = normalizeRepo(repo);
-      if (!normalized || normalized.stars < min || seen.has(normalized.id)) continue;
+      if (!accepts(normalized, min, language, pushedSince) || seen.has(normalized.id)) continue;
       seen.add(normalized.id);
       fresh.push(normalized);
     }
@@ -251,6 +272,8 @@ export function createFeed(minStars, options = {}) {
 
   return {
     get minStars() { return min; },
+    get language() { return language; },
+    get pushedSince() { return pushedSince; },
     get emptyStreak() { return emptyStreak; },
     get exhausted() { return exhausted; },
     get seenCount() { return seen.size; },
@@ -262,7 +285,11 @@ export function createFeed(minStars, options = {}) {
   };
 }
 
-function initialWindowMinutes(min) {
+function initialWindowMinutes(min, pushedSince, now) {
+  if (pushedSince) {
+    const span = Math.max(1, (now.getTime() - pushedSince.getTime()) / 60_000);
+    return clamp(Math.max(60, span / 12), 1, span);
+  }
   if (min >= 50_000) return 60 * 24 * 365 * 6;
   if (min >= 20_000) return 60 * 24 * 365 * 2;
   if (min >= 10_000) return 60 * 24 * 400;
@@ -283,21 +310,27 @@ function maxWindowMinutes(min) {
   return 60 * 12;
 }
 
-function buildQuery(min, state, rng, now) {
+function buildQuery(min, state, rng, now, language, pushedSince) {
   const parts = [starQualifier(min, state, rng)];
   const windowMinutes = clamp(state.windowMinutes, MIN_WINDOW_MINUTES, state.maxWindowMinutes);
-  // Only the very top of the star range is small enough to page as one set.
-  // Everything else keeps a creation window so a scroll can leave the first 1,000 hits.
-  const omitCreated = min >= 20_000 && windowMinutes >= OMIT_CREATED_AFTER_MINUTES;
-  if (!omitCreated) {
-    const start = randomStart(rng, now, windowMinutes);
-    const endMs = Math.min(now.getTime() - 60_000, start.getTime() + windowMinutes * 60_000);
-    const end = new Date(endMs);
-    if (end.getTime() > start.getTime()) {
-      parts.push(`created:${stamp(start)}..${stamp(end)}`);
+  if (pushedSince) {
+    const range = randomPushedRange(pushedSince, windowMinutes, rng, now);
+    if (range) parts.push(`pushed:${stamp(range.start)}..${stamp(range.end)}`);
+  } else {
+    // Only the very top of the star range is small enough to page as one set.
+    // Everything else keeps a creation window so a scroll can leave the first 1,000 hits.
+    const omitCreated = min >= 20_000 && windowMinutes >= OMIT_CREATED_AFTER_MINUTES;
+    if (!omitCreated) {
+      const start = randomStart(rng, now, windowMinutes);
+      const endMs = Math.min(now.getTime() - 60_000, start.getTime() + windowMinutes * 60_000);
+      const end = new Date(endMs);
+      if (end.getTime() > start.getTime()) {
+        parts.push(`created:${stamp(start)}..${stamp(end)}`);
+      }
     }
   }
-  if (rng() < state.extraChance) parts.push(languageQualifier(pick(rng, LANGUAGES)));
+  if (language) parts.push(languageQualifier(language));
+  else if (rng() < state.extraChance) parts.push(languageQualifier(pick(rng, LANGUAGES)));
   if (rng() < state.extraChance * 0.7) parts.push(pick(rng, SIZE_BUCKETS));
   parts.push(rng() < 0.82 ? "fork:false" : "fork:true");
   if (rng() < 0.8) parts.push("archived:false");
@@ -339,6 +372,28 @@ function starQualifier(min, state, rng) {
     return `stars:${min}..${hi}`;
   }
   return `stars:${min}..${min}`;
+}
+
+function randomPushedRange(since, windowMinutes, rng, now) {
+  const sinceMs = since.getTime();
+  const latest = now.getTime() - 60_000;
+  if (latest <= sinceMs) return null;
+  const span = latest - sinceMs;
+  const windowMs = Math.min(span, Math.max(60_000, windowMinutes * 60_000));
+  const startMs = sinceMs + Math.floor(rng() * (span - windowMs + 1));
+  const endMs = Math.min(latest, startMs + windowMs);
+  if (endMs <= startMs) return null;
+  return { start: new Date(startMs), end: new Date(endMs) };
+}
+
+function accepts(repo, min, language, pushedSince) {
+  if (!repo || repo.stars < min) return false;
+  if (language && repo.language !== language) return false;
+  if (pushedSince) {
+    const when = Date.parse(repo.updatedAt);
+    if (!Number.isFinite(when) || when < pushedSince.getTime()) return false;
+  }
+  return true;
 }
 
 function adapt(state, total) {

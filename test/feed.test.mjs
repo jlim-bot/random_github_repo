@@ -105,6 +105,50 @@ test("creation windows stay in the past when they are present", () => {
   }
 });
 
+test("language and last-push filters stay in every query and result", () => {
+  const since = new Date("2026-06-01T00:00:00Z");
+  const feed = createFeed(10, {
+    language: "Python",
+    pushedSince: since,
+    rng: mulberry32(4),
+    now: NOW,
+  });
+  const repo = (id, language, pushedAt, stars) => ({
+    id,
+    name: `repo-${id}`,
+    full_name: `owner/repo-${id}`,
+    html_url: `https://github.com/owner/repo-${id}`,
+    stargazers_count: stars,
+    language,
+    pushed_at: pushedAt,
+    owner: { login: "owner" },
+  });
+  for (let i = 0; i < 12; i += 1) {
+    const planned = feed.plan();
+    assert.ok(starFloor(planned.q) >= 10);
+    const languages = [...planned.q.matchAll(/language:(?:"([^"]+)"|(\S+))/g)].map((match) => match[1] || match[2]);
+    assert.deepEqual(languages, ["Python"]);
+    const pushed = planned.q.match(/pushed:(\S+?)\.\.(\S+?)(?:\s|$)/);
+    assert.ok(pushed, planned.q);
+    assert.ok(Date.parse(pushed[1]) >= since.getTime() - 1000);
+    assert.ok(Date.parse(pushed[2]) <= NOW().getTime());
+    if (i === 0) {
+      const fresh = feed.observe(planned, {
+        total_count: 4,
+        items: [
+          repo(1, "Python", "2026-06-10T00:00:00Z", 20),
+          repo(2, "Go", "2026-06-10T00:00:00Z", 20),
+          repo(3, "Python", "2020-01-01T00:00:00Z", 20),
+          repo(4, "Python", "2026-06-10T00:00:00Z", 3),
+        ],
+      });
+      assert.deepEqual(fresh.map((item) => item.id), [1]);
+    } else {
+      feed.observe(planned, { total_count: 2, items: [] });
+    }
+  }
+});
+
 test("results below the minimum and duplicates are dropped", () => {
   const feed = createFeed(10, { rng: mulberry32(3), now: NOW });
   const repo = (id, stars) => ({

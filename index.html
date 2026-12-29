@@ -40,7 +40,26 @@
         <input id="star-number" type="number" min="0" max="10000000" step="1" value="0" inputmode="numeric" autocomplete="off">
         <button type="button" id="new-walk" class="text-button">New walk</button>
       </div>
-      <p id="filter-help" class="help">Changing the minimum applies to the repositories that show up next. Switch back and the earlier walk is still there.</p>
+      <div class="filter-extra">
+        <div class="field">
+          <label for="language">Language</label>
+          <select id="language">
+            <option value="">Any language</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="updated">Updated since</label>
+          <select id="updated">
+            <option value="">Any time</option>
+            <option value="7">Past week</option>
+            <option value="30">Past month</option>
+            <option value="365">Past year</option>
+            <option value="custom">Choose a date</option>
+          </select>
+          <input id="updated-date" type="date" hidden aria-label="Updated on or after">
+        </div>
+      </div>
+      <p id="filter-help" class="help">Updated since is the last push, the same date on each card. Stars, language, and that date all apply together. Switch back and the earlier walk is still there.</p>
       <p id="count" class="count">Looking for repositories with any star count.</p>
       <div class="status" id="status">
         <p id="status-text">Searching GitHub…</p>
