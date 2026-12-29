@@ -400,7 +400,23 @@ main { padding: 22px 0 12px; }
   animation: shimmer 1.3s ease-in-out infinite;
 }
 
-.sentinel { height: 24px; }
+.sentinel {
+  display: flex;
+  justify-content: center;
+  min-height: 28px;
+  padding: 18px 0 8px;
+}
+
+.spinner {
+  width: 28px;
+  height: 28px;
+  border: 3px solid var(--line);
+  border-top-color: var(--coral);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+.spinner[hidden] { display: none; }
 
 .status {
   display: flex;
@@ -437,6 +453,10 @@ footer p { margin: 0; max-width: 42rem; }
   100% { background-position: -100% 0; }
 }
 
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
 @media (max-width: 720px) {
   .hero { padding-top: 24px; }
   .filter {
@@ -451,4 +471,5 @@ footer p { margin: 0; max-width: 42rem; }
   html { scroll-behavior: auto; }
   .card:hover { transform: none; }
   .skeleton { animation: none; }
+  .spinner { animation: none; border-color: var(--coral); opacity: 0.85; }
 }
