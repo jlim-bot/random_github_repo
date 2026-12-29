@@ -1,10 +1,12 @@
 import {
   backoffMs,
+  FILTER_LANGUAGES,
   createFeed,
   createPacer,
   formatCount,
   isRateLimit,
   nextFeedStep,
+  normalizeLanguage,
   normalizeMinStars,
   searchUrl,
   sliderToStars,
@@ -44,6 +46,9 @@ const slider = document.querySelector("#star-slider");
 const starValue = document.querySelector("#star-value");
 const numberInput = document.querySelector("#star-number");
 const newWalk = document.querySelector("#new-walk");
+const languageSelect = document.querySelector("#language");
+const updatedSelect = document.querySelector("#updated");
+const updatedDate = document.querySelector("#updated-date");
 const presetButtons = [...document.querySelectorAll("[data-stars]")];
 
 const pacer = createPacer();
@@ -52,47 +57,66 @@ let active = null;
 let commitTimer = 0;
 let statusKind = "";
 
-const initialStars = readInitialStars();
-syncControls(initialStars, "init");
-activate(initialStars);
+for (const language of FILTER_LANGUAGES) {
+  const option = document.createElement("option");
+  option.value = language;
+  option.textContent = language;
+  languageSelect.append(option);
+}
+applyInitialQuery();
+activate(readFilters());
 
 slider.addEventListener("input", () => {
   const stars = sliderToStars(slider.value);
   syncControls(stars, "slider");
-  scheduleCommit(stars);
+  scheduleCommit();
 });
 
 numberInput.addEventListener("input", () => {
   if (numberInput.value.trim() === "") return;
   const stars = normalizeMinStars(numberInput.value);
   syncControls(stars, "number");
-  scheduleCommit(stars);
+  scheduleCommit();
 });
 
 numberInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter") {
     event.preventDefault();
-    commitNow(normalizeMinStars(numberInput.value));
+    commitFilters();
   }
 });
 
 for (const button of presetButtons) {
   button.addEventListener("click", () => {
-    commitNow(normalizeMinStars(button.dataset.stars));
+    numberInput.value = button.dataset.stars;
+    syncControls(normalizeMinStars(button.dataset.stars), "number");
+    commitFilters();
   });
 }
 
+languageSelect.addEventListener("change", () => commitFilters());
+
+updatedSelect.addEventListener("change", () => {
+  const custom = updatedSelect.value === "custom";
+  updatedDate.hidden = !custom;
+  if (custom && !updatedDate.value) return;
+  commitFilters();
+});
+
+updatedDate.addEventListener("change", () => {
+  if (updatedDate.value) commitFilters();
+});
+
 newWalk.addEventListener("click", () => {
   if (!active) return;
-  sessions.delete(active.feed.minStars);
-  const stars = active.feed.minStars;
+  sessions.delete(sessionKey(readFilters()));
   active = null;
-  activate(stars);
+  activate(readFilters());
 });
 
 document.querySelector("#filter").addEventListener("submit", (event) => {
   event.preventDefault();
-  commitNow(normalizeMinStars(numberInput.value));
+  commitFilters();
 });
 
 // IntersectionObserver does not fire again when the sentinel is already
@@ -113,30 +137,65 @@ if ("ResizeObserver" in window) {
   new ResizeObserver(() => schedulePump()).observe(document.documentElement);
 }
 
-function readInitialStars() {
+function applyInitialQuery() {
   const params = new URLSearchParams(location.search);
-  if (!params.has("min")) return 0;
-  return normalizeMinStars(params.get("min"));
+  const stars = params.has("min") ? normalizeMinStars(params.get("min")) : 0;
+  syncControls(stars, "init");
+  languageSelect.value = normalizeLanguage(params.get("lang") || "");
+  const updated = params.get("updated") || "";
+  if (updated === "7" || updated === "30" || updated === "365") {
+    updatedSelect.value = updated;
+    updatedDate.hidden = true;
+  } else if (/^\d{4}-\d{2}-\d{2}$/.test(updated)) {
+    updatedSelect.value = "custom";
+    updatedDate.hidden = false;
+    updatedDate.value = updated;
+  }
 }
 
-function scheduleCommit(stars) {
+function readFilters() {
+  return {
+    minStars: normalizeMinStars(numberInput.value),
+    language: normalizeLanguage(languageSelect.value),
+    updated: updatedSelect.value,
+    sinceDate: updatedDate.value,
+  };
+}
+
+function pushedSinceFrom(filters, now = new Date()) {
+  if (filters.updated === "7" || filters.updated === "30" || filters.updated === "365") {
+    return new Date(now.getTime() - Number(filters.updated) * 86_400_000);
+  }
+  if (filters.updated === "custom" && /^\d{4}-\d{2}-\d{2}$/.test(filters.sinceDate)) {
+    const [year, month, day] = filters.sinceDate.split("-").map(Number);
+    return new Date(year, month - 1, day);
+  }
+  return null;
+}
+
+function sessionKey(filters) {
+  const since = filters.updated === "custom" ? filters.sinceDate : filters.updated;
+  return `${filters.minStars}|${filters.language}|${since}`;
+}
+
+function scheduleCommit() {
   clearTimeout(commitTimer);
-  commitTimer = setTimeout(() => activate(stars), 300);
+  commitTimer = setTimeout(commitFilters, 300);
 }
 
-function commitNow(stars) {
+function commitFilters() {
   clearTimeout(commitTimer);
-  activate(stars);
+  activate(readFilters());
 }
 
-function activate(stars) {
-  const minStars = normalizeMinStars(stars);
+function activate(filters) {
+  const minStars = filters.minStars;
   syncControls(minStars, "commit");
-  writeUrl(minStars);
+  writeUrl(filters);
   document.title = minStars === 0
     ? "Repo Walk — random public GitHub repositories"
     : `Repo Walk — ${formatCount(minStars)}+ stars`;
-  const session = sessionFor(minStars);
+  const session = sessionFor(filters);
   const changed = session !== active;
   active = session;
   if (changed) {
@@ -151,18 +210,22 @@ function activate(stars) {
   pump();
 }
 
-function sessionFor(minStars) {
-  let session = sessions.get(minStars);
+function sessionFor(filters) {
+  const key = sessionKey(filters);
+  let session = sessions.get(key);
   if (!session) {
     session = {
-      feed: createFeed(minStars),
+      feed: createFeed(filters.minStars, {
+        language: filters.language,
+        pushedSince: pushedSinceFrom(filters),
+      }),
       items: [],
       rendered: 0,
       busy: false,
       paused: false,
       networkErrors: 0,
     };
-    sessions.set(minStars, session);
+    sessions.set(key, session);
   }
   return session;
 }
@@ -178,9 +241,18 @@ function syncControls(stars, source) {
   }
 }
 
-function writeUrl(stars) {
+function writeUrl(filters) {
   const params = new URLSearchParams(location.search);
-  params.set("min", String(stars));
+  params.set("min", String(filters.minStars));
+  if (filters.language) params.set("lang", filters.language);
+  else params.delete("lang");
+  if (filters.updated === "7" || filters.updated === "30" || filters.updated === "365") {
+    params.set("updated", filters.updated);
+  } else if (filters.updated === "custom" && filters.sinceDate) {
+    params.set("updated", filters.sinceDate);
+  } else {
+    params.delete("updated");
+  }
   const next = `${location.pathname}?${params.toString()}`;
   try {
     history.replaceState(null, "", next);
@@ -227,9 +299,12 @@ async function run(session) {
       if (session.rendered > 0) setStatus("idle", "");
       return;
     }
-    if (session.items.length === 0 && session.feed.emptyStreak >= 6) {
+    const narrow = session.feed.language || session.feed.pushedSince;
+    if (session.items.length === 0 && session.feed.emptyStreak >= (narrow ? 10 : 6)) {
       session.paused = true;
-      setStatus("empty", "Those random slices didn't match yet. GitHub may just be sparse at this minimum.", {
+      setStatus("empty", narrow
+        ? "Nothing matched these filters in the slices tried so far."
+        : "Those random slices didn't match yet. GitHub may just be sparse at this minimum.", {
         label: "Keep looking",
         onClick: () => {
           session.feed.retry();
@@ -374,11 +449,18 @@ function showSkeletons() {
 
 function updateCount(session) {
   const shown = session.rendered;
-  const min = session.feed.minStars;
-  const filter = min === 0 ? "any star count" : `at least ${formatCount(min)} ${min === 1 ? "star" : "stars"}`;
+  const filter = filterSummary(session.feed);
   countEl.textContent = shown === 0
     ? `Looking for repositories with ${filter}.`
     : `${formatCount(shown)} ${shown === 1 ? "repository" : "repositories"} · ${filter}`;
+}
+
+function filterSummary(feed) {
+  const min = feed.minStars;
+  const parts = [min === 0 ? "any star count" : `at least ${formatCount(min)} ${min === 1 ? "star" : "stars"}`];
+  if (feed.language) parts.push(feed.language);
+  if (feed.pushedSince) parts.push(`updated since ${formatAbsolute(feed.pushedSince)}`);
+  return parts.join(" · ");
 }
 
 function renderCard(repo) {
@@ -401,7 +483,7 @@ function renderCard(repo) {
   meta.append(starElement(repo.stars));
   if (repo.language) meta.append(languageElement(repo.language));
   const updated = formatUpdated(repo.updatedAt);
-  if (updated) meta.append(metaText(updated));
+  if (updated) meta.append(metaText(updated, `Last push ${formatAbsolute(repo.updatedAt)}`));
   if (repo.fork) meta.append(badge("Fork"));
   if (repo.archived) meta.append(badge("Archived"));
 
@@ -477,9 +559,10 @@ function languageElement(language) {
   return span;
 }
 
-function metaText(text) {
+function metaText(text, title) {
   const span = document.createElement("span");
   span.textContent = text;
+  if (title) span.title = title;
   return span;
 }
 
@@ -500,6 +583,12 @@ function starIcon() {
   path.setAttribute("fill", "currentColor");
   svg.append(path);
   return svg;
+}
+
+function formatAbsolute(value) {
+  const then = value instanceof Date ? value : new Date(value);
+  if (!Number.isFinite(then.getTime())) return "";
+  return then.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
 function formatUpdated(iso) {
