@@ -47,6 +47,57 @@ const YEAR_WEIGHTS = [
   [2023, 140], [2024, 160], [2025, 180], [2026, 200], [2027, 210],
 ];
 
+/**
+ * Place content-sized cards in a row-width bin.
+ * The first card stays at the top-left. Each later card uses the gap that
+ * keeps the pack shortest, then the topmost, then the leftmost.
+ */
+export function packCards(sizes, containerWidth, gap = 0) {
+  const width = Math.max(0, Number(containerWidth) || 0);
+  const placed = [];
+  sizes.forEach((size, index) => {
+    const w = Math.min(Math.max(0, size.w), width || size.w);
+    const h = Math.max(0, size.h);
+    if (index === 0 || width === 0) {
+      placed.push({ x: 0, y: 0, w, h });
+      return;
+    }
+    const candidates = [{ x: 0, y: 0 }];
+    for (const item of placed) {
+      candidates.push({ x: item.x + item.w + gap, y: item.y });
+      candidates.push({ x: item.x, y: item.y + item.h + gap });
+    }
+    let best = null;
+    for (const candidate of candidates) {
+      if (candidate.x + w > width + 0.5) continue;
+      if (overlaps(candidate.x, candidate.y, w, h, placed, gap)) continue;
+      const used = placed.reduce((max, item) => Math.max(max, item.y + item.h), 0);
+      const packHeight = Math.max(used, candidate.y + h);
+      const better = !best
+        || packHeight < best.packHeight
+        || (packHeight === best.packHeight && candidate.y < best.y)
+        || (packHeight === best.packHeight && candidate.y === best.y && candidate.x < best.x);
+      if (better) best = { x: candidate.x, y: candidate.y, packHeight };
+    }
+    if (!best) {
+      const y = placed.reduce((max, item) => Math.max(max, item.y + item.h), 0) + gap;
+      best = { x: 0, y };
+    }
+    placed.push({ x: best.x, y: best.y, w, h });
+  });
+  const height = placed.reduce((max, item) => Math.max(max, item.y + item.h), 0);
+  return { placed, height };
+}
+
+function overlaps(x, y, w, h, placed, gap) {
+  return placed.some((item) =>
+    x < item.x + item.w + gap
+    && x + w + gap > item.x
+    && y < item.y + item.h + gap
+    && y + h + gap > item.y
+  );
+}
+
 export function normalizeMinStars(value) {
   const n = Math.floor(Number(value));
   if (!Number.isFinite(n) || n < 0) return 0;
