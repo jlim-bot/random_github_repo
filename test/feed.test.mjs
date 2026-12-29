@@ -6,6 +6,7 @@ import {
   createPacer,
   isRateLimit,
   mulberry32,
+  nextFeedStep,
   normalizeRepo,
   searchUrl,
   sliderToStars,
@@ -22,6 +23,16 @@ function starFloor(query) {
   assert.ok(ceiling >= floor);
   return floor;
 }
+
+test("the feed keeps fetching while the end of the list is in view", () => {
+  assert.equal(nextFeedStep({ rendered: 20, queued: 0, nearEnd: true, exhausted: false, paused: false }), "fetch");
+  assert.equal(nextFeedStep({ rendered: 12, queued: 4, nearEnd: true, exhausted: false, paused: false }), "render");
+  assert.equal(nextFeedStep({ rendered: 18, queued: 40, nearEnd: true, exhausted: false, paused: false }), "render");
+  assert.equal(nextFeedStep({ rendered: 40, queued: 10, nearEnd: false, exhausted: false, paused: false }), "stop");
+  assert.equal(nextFeedStep({ rendered: 8, queued: 0, nearEnd: false, exhausted: false, paused: false }), "fetch");
+  assert.equal(nextFeedStep({ rendered: 30, queued: 0, nearEnd: true, exhausted: true, paused: false }), "done");
+  assert.equal(nextFeedStep({ rendered: 30, queued: 0, nearEnd: true, exhausted: false, paused: true }), "stop");
+});
 
 test("star slider is monotonic and round-trips the presets", () => {
   assert.equal(sliderToStars(0), 0);

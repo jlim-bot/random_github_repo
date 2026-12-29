@@ -64,6 +64,20 @@ export function starsToSlider(stars) {
   return clamp(pos, 1, 100);
 }
 
+/**
+ * Decide the next step while filling the list.
+ * `nearEnd` means the user can see, or is about to see, the bottom.
+ * Buffered repositories are shown first. An empty buffer starts another search.
+ */
+export function nextFeedStep({ rendered, queued, nearEnd, exhausted, paused }) {
+  if (paused) return "stop";
+  const filling = rendered < 12 || nearEnd;
+  if (!filling) return "stop";
+  if (queued > 0) return "render";
+  if (exhausted) return "done";
+  return "fetch";
+}
+
 export function formatCount(value) {
   const n = Math.max(0, Math.floor(Number(value) || 0));
   return n.toLocaleString("en-US");

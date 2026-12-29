@@ -4,6 +4,7 @@ import {
   createPacer,
   formatCount,
   isRateLimit,
+  nextFeedStep,
   normalizeMinStars,
   searchUrl,
   sliderToStars,
@@ -93,10 +94,23 @@ document.querySelector("#filter").addEventListener("submit", (event) => {
   commitNow(normalizeMinStars(numberInput.value));
 });
 
-const observer = new IntersectionObserver((entries) => {
-  if (entries.some((entry) => entry.isIntersecting)) pump();
-}, { rootMargin: "600px 0px" });
-observer.observe(document.querySelector("#sentinel"));
+// IntersectionObserver does not fire again when the sentinel is already
+// inside its root margin, which is exactly the state after the first screen
+// of cards. Scroll, resize, and layout changes all ask the pump to look again.
+let pumpQueued = false;
+function schedulePump() {
+  if (pumpQueued) return;
+  pumpQueued = true;
+  requestAnimationFrame(() => {
+    pumpQueued = false;
+    pump();
+  });
+}
+window.addEventListener("scroll", schedulePump, { passive: true });
+window.addEventListener("resize", schedulePump);
+if ("ResizeObserver" in window) {
+  new ResizeObserver(() => schedulePump()).observe(document.documentElement);
+}
 
 function readInitialStars() {
   const params = new URLSearchParams(location.search);
@@ -188,18 +202,27 @@ async function pump() {
 
 async function run(session) {
   while (active === session) {
-    while (active === session && session.rendered < session.items.length && shouldGrow(session)) {
-      renderChunk(session, 12);
+    const step = nextFeedStep({
+      rendered: session.rendered,
+      queued: session.items.length - session.rendered,
+      nearEnd: isNearEnd(),
+      exhausted: session.feed.exhausted,
+      paused: session.paused,
+    });
+    if (step === "render") {
+      renderChunk(session, 18);
       await nextFrame();
+      const queuedNow = session.items.length - session.rendered;
+      const stillFilling = session.rendered < 12 || isNearEnd();
+      if (queuedNow >= 24 || !stillFilling || session.feed.exhausted || session.paused) continue;
     }
-    if (active !== session) return;
-    if (session.feed.exhausted && session.rendered >= session.items.length) {
+    if (step === "done") {
       setStatus("done", session.items.length
         ? "That's every matching repository this walk can still reach. Lower the star minimum to keep going."
         : "No public repositories turned up for that star minimum.");
       return;
     }
-    if (!shouldFetch(session)) {
+    if (step === "stop") {
       if (session.rendered > 0) setStatus("idle", "");
       return;
     }
@@ -259,26 +282,21 @@ async function run(session) {
   }
 }
 
-function shouldGrow(session) {
-  if (session !== active || session.paused) return false;
-  if (session.rendered < 12) return true;
-  return sentinelOnScreen();
-}
-
-function shouldFetch(session) {
-  return shouldGrow(session) && session.rendered >= session.items.length && !session.feed.exhausted;
-}
-
 function needsMore(session) {
-  if (session.paused) return false;
-  if (session.rendered < session.items.length && shouldGrow(session)) return true;
-  return shouldFetch(session);
+  const step = nextFeedStep({
+    rendered: session.rendered,
+    queued: session.items.length - session.rendered,
+    nearEnd: isNearEnd(),
+    exhausted: session.feed.exhausted,
+    paused: session.paused,
+  });
+  return step === "render" || step === "fetch";
 }
 
-function sentinelOnScreen() {
+function isNearEnd() {
   const sentinel = document.querySelector("#sentinel");
-  const rect = sentinel.getBoundingClientRect();
-  return rect.top < window.innerHeight + 520;
+  if (!sentinel) return true;
+  return sentinel.getBoundingClientRect().top < window.innerHeight + 1000;
 }
 
 async function requestRepos(session) {
