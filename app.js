@@ -47,8 +47,8 @@ const starValue = document.querySelector("#star-value");
 const numberInput = document.querySelector("#star-number");
 const newWalk = document.querySelector("#new-walk");
 const languageSelect = document.querySelector("#language");
-const updatedSelect = document.querySelector("#updated");
-const updatedDate = document.querySelector("#updated-date");
+const dateFrom = document.querySelector("#date-from");
+const dateTo = document.querySelector("#date-to");
 const presetButtons = [...document.querySelectorAll("[data-stars]")];
 
 const pacer = createPacer();
@@ -95,17 +95,8 @@ for (const button of presetButtons) {
 }
 
 languageSelect.addEventListener("change", () => commitFilters());
-
-updatedSelect.addEventListener("change", () => {
-  const custom = updatedSelect.value === "custom";
-  updatedDate.hidden = !custom;
-  if (custom && !updatedDate.value) return;
-  commitFilters();
-});
-
-updatedDate.addEventListener("change", () => {
-  if (updatedDate.value) commitFilters();
-});
+dateFrom.addEventListener("change", () => commitFilters());
+dateTo.addEventListener("change", () => commitFilters());
 
 newWalk.addEventListener("click", () => {
   if (!active) return;
@@ -144,38 +135,47 @@ function applyInitialQuery() {
   languageSelect.value = normalizeLanguage(params.get("lang") || "");
   const updated = params.get("updated") || "";
   if (updated === "7" || updated === "30" || updated === "365") {
-    updatedSelect.value = updated;
-    updatedDate.hidden = true;
+    dateFrom.value = inputDate(new Date(Date.now() - Number(updated) * 86_400_000));
   } else if (/^\d{4}-\d{2}-\d{2}$/.test(updated)) {
-    updatedSelect.value = "custom";
-    updatedDate.hidden = false;
-    updatedDate.value = updated;
+    dateFrom.value = updated;
   }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(params.get("from") || "")) dateFrom.value = params.get("from");
+  if (/^\d{4}-\d{2}-\d{2}$/.test(params.get("to") || "")) dateTo.value = params.get("to");
+}
+
+function inputDate(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function parseDateInput(value, edge) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const [year, month, day] = value.split("-").map(Number);
+  if (edge === "end") return new Date(year, month - 1, day, 23, 59, 59, 999);
+  return new Date(year, month - 1, day, 0, 0, 0, 0);
 }
 
 function readFilters() {
+  let from = dateFrom.value;
+  let to = dateTo.value;
+  if (from && to && from > to) {
+    dateFrom.value = to;
+    dateTo.value = from;
+    from = dateFrom.value;
+    to = dateTo.value;
+  }
   return {
     minStars: normalizeMinStars(numberInput.value),
     language: normalizeLanguage(languageSelect.value),
-    updated: updatedSelect.value,
-    sinceDate: updatedDate.value,
+    from,
+    to,
   };
 }
 
-function pushedSinceFrom(filters, now = new Date()) {
-  if (filters.updated === "7" || filters.updated === "30" || filters.updated === "365") {
-    return new Date(now.getTime() - Number(filters.updated) * 86_400_000);
-  }
-  if (filters.updated === "custom" && /^\d{4}-\d{2}-\d{2}$/.test(filters.sinceDate)) {
-    const [year, month, day] = filters.sinceDate.split("-").map(Number);
-    return new Date(year, month - 1, day);
-  }
-  return null;
-}
-
 function sessionKey(filters) {
-  const since = filters.updated === "custom" ? filters.sinceDate : filters.updated;
-  return `${filters.minStars}|${filters.language}|${since}`;
+  return `${filters.minStars}|${filters.language}|${filters.from}|${filters.to}`;
 }
 
 function scheduleCommit() {
@@ -217,7 +217,8 @@ function sessionFor(filters) {
     session = {
       feed: createFeed(filters.minStars, {
         language: filters.language,
-        pushedSince: pushedSinceFrom(filters),
+        pushedSince: parseDateInput(filters.from, "start"),
+        pushedUntil: parseDateInput(filters.to, "end"),
       }),
       items: [],
       rendered: 0,
@@ -246,13 +247,11 @@ function writeUrl(filters) {
   params.set("min", String(filters.minStars));
   if (filters.language) params.set("lang", filters.language);
   else params.delete("lang");
-  if (filters.updated === "7" || filters.updated === "30" || filters.updated === "365") {
-    params.set("updated", filters.updated);
-  } else if (filters.updated === "custom" && filters.sinceDate) {
-    params.set("updated", filters.sinceDate);
-  } else {
-    params.delete("updated");
-  }
+  params.delete("updated");
+  if (filters.from) params.set("from", filters.from);
+  else params.delete("from");
+  if (filters.to) params.set("to", filters.to);
+  else params.delete("to");
   const next = `${location.pathname}?${params.toString()}`;
   try {
     history.replaceState(null, "", next);
@@ -299,7 +298,7 @@ async function run(session) {
       if (session.rendered > 0) setStatus("idle", "");
       return;
     }
-    const narrow = session.feed.language || session.feed.pushedSince;
+    const narrow = session.feed.language || session.feed.pushedSince || session.feed.pushedUntil;
     if (session.items.length === 0 && session.feed.emptyStreak >= (narrow ? 10 : 6)) {
       session.paused = true;
       setStatus("empty", narrow
@@ -459,7 +458,11 @@ function filterSummary(feed) {
   const min = feed.minStars;
   const parts = [min === 0 ? "any star count" : `at least ${formatCount(min)} ${min === 1 ? "star" : "stars"}`];
   if (feed.language) parts.push(feed.language);
-  if (feed.pushedSince) parts.push(`updated since ${formatAbsolute(feed.pushedSince)}`);
+  if (feed.pushedSince || feed.pushedUntil) {
+    const from = feed.pushedSince ? formatAbsolute(feed.pushedSince) : "any time";
+    const to = feed.pushedUntil ? formatAbsolute(feed.pushedUntil) : "now";
+    parts.push(`updated ${from} – ${to}`);
+  }
   return parts.join(" · ");
 }
 
