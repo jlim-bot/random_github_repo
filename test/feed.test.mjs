@@ -37,6 +37,13 @@ test("filter cards pack into gaps instead of starting a new row", () => {
   assert.equal(packed.placed[2].x, 0);
   assert.equal(packed.placed[2].y, 50);
   assert.equal(packed.height, 120);
+  const row = packCards([
+    { w: 100, h: 100 },
+    { w: 200, h: 100 },
+    { w: 150, h: 40 },
+  ], 320, 10);
+  assert.equal(row.placed[2].x, 0);
+  assert.equal(row.placed[2].y, 110);
 });
 
 test("the feed keeps fetching while the end of the list is in view", () => {
