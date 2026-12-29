@@ -49,6 +49,11 @@ const newWalk = document.querySelector("#new-walk");
 const languageSelect = document.querySelector("#language");
 const dateFrom = document.querySelector("#date-from");
 const dateTo = document.querySelector("#date-to");
+const dateFromButton = document.querySelector("#date-from-button");
+const dateToButton = document.querySelector("#date-to-button");
+const calendar = document.querySelector("#calendar");
+const calendarTitle = document.querySelector("#calendar-title");
+const calendarDays = document.querySelector("#calendar-days");
 const presetButtons = [...document.querySelectorAll("[data-stars]")];
 
 const pacer = createPacer();
@@ -56,6 +61,9 @@ const sessions = new Map();
 let active = null;
 let commitTimer = 0;
 let statusKind = "";
+let calendarAnchor = null;
+let calendarInput = null;
+let calendarMonth = new Date();
 
 for (const language of FILTER_LANGUAGES) {
   const option = document.createElement("option");
@@ -64,6 +72,7 @@ for (const language of FILTER_LANGUAGES) {
   languageSelect.append(option);
 }
 applyInitialQuery();
+syncDateButtons();
 activate(readFilters());
 
 slider.addEventListener("input", () => {
@@ -95,8 +104,20 @@ for (const button of presetButtons) {
 }
 
 languageSelect.addEventListener("change", () => commitFilters());
-dateFrom.addEventListener("change", () => commitFilters());
-dateTo.addEventListener("change", () => commitFilters());
+dateFromButton.addEventListener("click", () => openCalendar(dateFrom, dateFromButton));
+dateToButton.addEventListener("click", () => openCalendar(dateTo, dateToButton));
+calendar.addEventListener("click", onCalendarClick);
+document.addEventListener("click", (event) => {
+  if (calendar.hidden) return;
+  if (calendar.contains(event.target) || event.target.closest(".date-button")) return;
+  closeCalendar();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeCalendar();
+});
+window.addEventListener("resize", () => {
+  if (!calendar.hidden && calendarAnchor) placeCalendar(calendarAnchor);
+});
 
 newWalk.addEventListener("click", () => {
   if (!active) return;
@@ -143,6 +164,96 @@ function applyInitialQuery() {
   if (/^\d{4}-\d{2}-\d{2}$/.test(params.get("to") || "")) dateTo.value = params.get("to");
 }
 
+function syncDateButtons() {
+  dateFromButton.textContent = dateFrom.value ? displayDate(dateFrom.value) : "Any";
+  dateToButton.textContent = dateTo.value ? displayDate(dateTo.value) : "Any";
+}
+
+function displayDate(value) {
+  return formatAbsolute(parseDateInput(value, "start"));
+}
+
+function openCalendar(input, button) {
+  if (calendarAnchor === button && !calendar.hidden) {
+    closeCalendar();
+    return;
+  }
+  calendarInput = input;
+  calendarAnchor = button;
+  dateFromButton.setAttribute("aria-expanded", String(button === dateFromButton));
+  dateToButton.setAttribute("aria-expanded", String(button === dateToButton));
+  const selected = parseDateInput(input.value, "start") || new Date();
+  calendarMonth = new Date(selected.getFullYear(), selected.getMonth(), 1);
+  renderCalendar();
+  calendar.hidden = false;
+  placeCalendar(button);
+}
+
+function closeCalendar() {
+  calendar.hidden = true;
+  dateFromButton.setAttribute("aria-expanded", "false");
+  dateToButton.setAttribute("aria-expanded", "false");
+  calendarAnchor = null;
+  calendarInput = null;
+}
+
+function placeCalendar(anchor) {
+  const rect = anchor.getBoundingClientRect();
+  const width = calendar.offsetWidth;
+  const height = calendar.offsetHeight;
+  let left = rect.left;
+  let top = rect.bottom + 8;
+  if (left + width > window.innerWidth - 8) left = window.innerWidth - width - 8;
+  if (top + height > window.innerHeight - 8) top = Math.max(8, rect.top - height - 8);
+  calendar.style.left = `${Math.max(8, left)}px`;
+  calendar.style.top = `${top}px`;
+}
+
+function renderCalendar() {
+  const year = calendarMonth.getFullYear();
+  const month = calendarMonth.getMonth();
+  calendarTitle.textContent = calendarMonth.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+  const firstWeekday = new Date(year, month, 1).getDay();
+  const start = new Date(year, month, 1 - firstWeekday);
+  const selected = calendarInput ? calendarInput.value : "";
+  const today = inputDate(new Date());
+  calendarDays.replaceChildren();
+  for (let i = 0; i < 42; i += 1) {
+    const day = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+    const value = inputDate(day);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = String(day.getDate());
+    button.dataset.date = value;
+    button.setAttribute("aria-pressed", String(value === selected));
+    button.setAttribute("aria-label", formatAbsolute(day));
+    if (day.getMonth() !== month) button.classList.add("outside");
+    if (value === today) button.classList.add("today");
+    calendarDays.append(button);
+  }
+}
+
+function onCalendarClick(event) {
+  const button = event.target.closest("button");
+  if (!button) return;
+  if (button.dataset.cal === "prev" || button.dataset.cal === "next") {
+    const delta = button.dataset.cal === "prev" ? -1 : 1;
+    calendarMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + delta, 1);
+    renderCalendar();
+    return;
+  }
+  if (button.dataset.cal === "clear") {
+    if (calendarInput) calendarInput.value = "";
+    closeCalendar();
+    commitFilters();
+    return;
+  }
+  if (!button.dataset.date || !calendarInput) return;
+  calendarInput.value = button.dataset.date;
+  closeCalendar();
+  commitFilters();
+}
+
 function inputDate(date) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -166,6 +277,7 @@ function readFilters() {
     from = dateFrom.value;
     to = dateTo.value;
   }
+  syncDateButtons();
   return {
     minStars: normalizeMinStars(numberInput.value),
     language: normalizeLanguage(languageSelect.value),

@@ -22,6 +22,10 @@
     <form class="wrap filter" id="filter">
       <div class="filter-grid">
         <fieldset class="filter-card">
+          <legend>Walk</legend>
+          <button type="button" id="new-walk" class="walk-button">New walk</button>
+        </fieldset>
+        <fieldset class="filter-card">
           <legend>
             <span>Stars</span>
             <output id="star-value" for="star-number star-slider">Any</output>
@@ -49,19 +53,17 @@
           <legend>Last push</legend>
           <div class="date-pair">
             <div class="field">
-              <label for="date-from">From</label>
-              <input id="date-from" type="date">
+              <span id="date-from-label">From</span>
+              <button type="button" class="date-button" id="date-from-button" aria-haspopup="dialog" aria-labelledby="date-from-label date-from-button">Any</button>
+              <input id="date-from" type="hidden">
             </div>
             <div class="field">
-              <label for="date-to">To</label>
-              <input id="date-to" type="date">
+              <span id="date-to-label">To</span>
+              <button type="button" class="date-button" id="date-to-button" aria-haspopup="dialog" aria-labelledby="date-to-label date-to-button">Any</button>
+              <input id="date-to" type="hidden">
             </div>
           </div>
         </fieldset>
-      </div>
-      <div class="filter-foot">
-        <p id="filter-help" class="help">Dates are the last push shown as Updated on each card. Leave either date empty for no bound.</p>
-        <button type="button" id="new-walk" class="text-button">New walk</button>
       </div>
       <p id="count" class="count">Looking for repositories with any star count.</p>
       <div class="status" id="status">
@@ -85,6 +87,18 @@
   <footer class="wrap">
     <p>Uses GitHub's public search. No sign-in and no token. Unauthenticated search is limited to about ten requests a minute; the walk slows down and resumes on its own.</p>
   </footer>
+  <div id="calendar" class="calendar" hidden role="dialog" aria-modal="false" aria-label="Choose a date">
+    <div class="calendar-nav">
+      <button type="button" data-cal="prev" aria-label="Previous month">‹</button>
+      <p id="calendar-title"></p>
+      <button type="button" data-cal="next" aria-label="Next month">›</button>
+    </div>
+    <div class="calendar-weekdays" aria-hidden="true">
+      <span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span>
+    </div>
+    <div id="calendar-days" class="calendar-days"></div>
+    <button type="button" class="calendar-clear" data-cal="clear">Clear</button>
+  </div>
   <script type="module" src="app.js"></script>
 </body>
 </html>
