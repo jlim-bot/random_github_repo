@@ -62,7 +62,7 @@ export function normalizePushedSince(value, now = new Date()) {
   const date = value instanceof Date ? new Date(value.getTime()) : new Date(value);
   if (!Number.isFinite(date.getTime())) return null;
   const nowMs = now.getTime();
-  if (date.getTime() > nowMs) return null;
+  if (date.getTime() > nowMs) return new Date(nowMs);
   if (date.getTime() < EARLIEST_MS) return new Date(EARLIEST_MS);
   return date;
 }
@@ -196,12 +196,12 @@ export function createFeed(minStars, options = {}) {
   const now = options.now || (() => new Date());
   const language = normalizeLanguage(options.language);
   const clock = now();
-  const pushedSince = normalizePushedSince(options.pushedSince, clock);
+  const bounds = pushBounds(options.pushedSince, options.pushedUntil, clock);
+  const pushedSince = bounds.since;
+  const pushedUntil = bounds.until;
   const state = {
-    windowMinutes: initialWindowMinutes(min, pushedSince, clock),
-    maxWindowMinutes: pushedSince
-      ? Math.max(1, (clock.getTime() - pushedSince.getTime()) / 60_000)
-      : maxWindowMinutes(min),
+    windowMinutes: initialWindowMinutes(min, pushedSince, pushedUntil, clock),
+    maxWindowMinutes: dateSpanMinutes(pushedSince, pushedUntil, clock) || maxWindowMinutes(min),
     preferWideStars: false,
     preferNarrowStars: false,
     extraChance: min >= 1000 ? 0.25 : min >= 10 ? 0.4 : 0.7,
@@ -219,9 +219,9 @@ export function createFeed(minStars, options = {}) {
       followUp = null;
       return next;
     }
-    let query = buildQuery(min, state, rng, now(), language, pushedSince);
+    let query = buildQuery(min, state, rng, now(), language, pushedSince, pushedUntil);
     for (let attempt = 0; attempt < 4 && state.recent.includes(query.q); attempt += 1) {
-      query = buildQuery(min, state, rng, now(), language, pushedSince);
+      query = buildQuery(min, state, rng, now(), language, pushedSince, pushedUntil);
     }
     state.recent.push(query.q);
     if (state.recent.length > 24) state.recent.shift();
@@ -239,7 +239,7 @@ export function createFeed(minStars, options = {}) {
     const fresh = [];
     for (const repo of shuffle(items, rng)) {
       const normalized = normalizeRepo(repo);
-      if (!accepts(normalized, min, language, pushedSince) || seen.has(normalized.id)) continue;
+      if (!accepts(normalized, min, language, pushedSince, pushedUntil) || seen.has(normalized.id)) continue;
       seen.add(normalized.id);
       fresh.push(normalized);
     }
@@ -274,6 +274,7 @@ export function createFeed(minStars, options = {}) {
     get minStars() { return min; },
     get language() { return language; },
     get pushedSince() { return pushedSince; },
+    get pushedUntil() { return pushedUntil; },
     get emptyStreak() { return emptyStreak; },
     get exhausted() { return exhausted; },
     get seenCount() { return seen.size; },
@@ -285,11 +286,27 @@ export function createFeed(minStars, options = {}) {
   };
 }
 
-function initialWindowMinutes(min, pushedSince, now) {
-  if (pushedSince) {
-    const span = Math.max(1, (now.getTime() - pushedSince.getTime()) / 60_000);
-    return clamp(Math.max(60, span / 12), 1, span);
+function dateSpanMinutes(since, until, now) {
+  if (!since && !until) return 0;
+  const lower = since ? since.getTime() : EARLIEST_MS;
+  const upper = until ? until.getTime() : now.getTime();
+  return Math.max(1, (upper - lower) / 60_000);
+}
+
+function pushBounds(sinceValue, untilValue, now) {
+  let since = normalizePushedSince(sinceValue, now);
+  let until = normalizePushedSince(untilValue, now);
+  if (since && until && since.getTime() > until.getTime()) {
+    const swap = since;
+    since = until;
+    until = swap;
   }
+  return { since, until };
+}
+
+function initialWindowMinutes(min, pushedSince, pushedUntil, now) {
+  const span = dateSpanMinutes(pushedSince, pushedUntil, now);
+  if (span) return clamp(Math.max(60, span / 12), 1, span);
   if (min >= 50_000) return 60 * 24 * 365 * 6;
   if (min >= 20_000) return 60 * 24 * 365 * 2;
   if (min >= 10_000) return 60 * 24 * 400;
@@ -310,11 +327,13 @@ function maxWindowMinutes(min) {
   return 60 * 12;
 }
 
-function buildQuery(min, state, rng, now, language, pushedSince) {
+function buildQuery(min, state, rng, now, language, pushedSince, pushedUntil) {
   const parts = [starQualifier(min, state, rng)];
   const windowMinutes = clamp(state.windowMinutes, MIN_WINDOW_MINUTES, state.maxWindowMinutes);
-  if (pushedSince) {
-    const range = randomPushedRange(pushedSince, windowMinutes, rng, now);
+  if (pushedSince || pushedUntil) {
+    const lower = pushedSince || new Date(EARLIEST_MS);
+    const upper = pushedUntil || new Date(now.getTime() - 60_000);
+    const range = randomPushedRange(lower, upper, windowMinutes, rng);
     if (range) parts.push(`pushed:${stamp(range.start)}..${stamp(range.end)}`);
   } else {
     // Only the very top of the star range is small enough to page as one set.
@@ -374,9 +393,9 @@ function starQualifier(min, state, rng) {
   return `stars:${min}..${min}`;
 }
 
-function randomPushedRange(since, windowMinutes, rng, now) {
-  const sinceMs = since.getTime();
-  const latest = now.getTime() - 60_000;
+function randomPushedRange(lower, upper, windowMinutes, rng) {
+  const sinceMs = lower.getTime();
+  const latest = upper.getTime();
   if (latest <= sinceMs) return null;
   const span = latest - sinceMs;
   const windowMs = Math.min(span, Math.max(60_000, windowMinutes * 60_000));
@@ -386,12 +405,14 @@ function randomPushedRange(since, windowMinutes, rng, now) {
   return { start: new Date(startMs), end: new Date(endMs) };
 }
 
-function accepts(repo, min, language, pushedSince) {
+function accepts(repo, min, language, pushedSince, pushedUntil) {
   if (!repo || repo.stars < min) return false;
   if (language && repo.language !== language) return false;
-  if (pushedSince) {
+  if (pushedSince || pushedUntil) {
     const when = Date.parse(repo.updatedAt);
-    if (!Number.isFinite(when) || when < pushedSince.getTime()) return false;
+    if (!Number.isFinite(when)) return false;
+    if (pushedSince && when < pushedSince.getTime()) return false;
+    if (pushedUntil && when > pushedUntil.getTime()) return false;
   }
   return true;
 }

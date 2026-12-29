@@ -15,51 +15,54 @@
     <div class="wrap">
       <p class="kicker">GitHub, unguided</p>
       <h1>Repo Walk</h1>
-      <p class="lede">Scroll through public repositories chosen at random. Set a star minimum and the walk keeps going for as long as you do.</p>
+      <p class="lede">Scroll through public repositories chosen at random. Filter by stars, language, and when a repository was last pushed.</p>
     </div>
   </header>
   <div class="filter-bar">
     <form class="wrap filter" id="filter">
-      <div class="filter-main">
-        <div class="filter-label">
-          <label for="star-slider">Minimum stars</label>
-          <output id="star-value" for="star-slider">Any</output>
-        </div>
-        <input id="star-slider" type="range" min="0" max="100" value="0" step="1" aria-describedby="filter-help">
-        <div class="presets" role="group" aria-label="Star minimum presets">
-          <button type="button" data-stars="0" aria-pressed="true">Any</button>
-          <button type="button" data-stars="10">10+</button>
-          <button type="button" data-stars="100">100+</button>
-          <button type="button" data-stars="1000">1k+</button>
-          <button type="button" data-stars="10000">10k+</button>
-          <button type="button" data-stars="50000">50k+</button>
-        </div>
-      </div>
-      <div class="filter-side">
-        <label for="star-number">Exact minimum</label>
-        <input id="star-number" type="number" min="0" max="10000000" step="1" value="0" inputmode="numeric" autocomplete="off">
-        <button type="button" id="new-walk" class="text-button">New walk</button>
-      </div>
-      <div class="filter-extra">
-        <div class="field">
-          <label for="language">Language</label>
+      <div class="filter-grid">
+        <fieldset class="filter-card">
+          <legend>
+            <span>Stars</span>
+            <output id="star-value" for="star-number star-slider">Any</output>
+          </legend>
+          <label for="star-number">At least</label>
+          <input id="star-number" type="number" min="0" max="10000000" step="1" value="0" inputmode="numeric" autocomplete="off">
+          <input id="star-slider" type="range" min="0" max="100" value="0" step="1" aria-label="Star minimum">
+          <div class="presets" role="group" aria-label="Star minimum presets">
+            <button type="button" data-stars="0" aria-pressed="true">Any</button>
+            <button type="button" data-stars="10">10+</button>
+            <button type="button" data-stars="100">100+</button>
+            <button type="button" data-stars="1000">1k+</button>
+            <button type="button" data-stars="10000">10k+</button>
+            <button type="button" data-stars="50000">50k+</button>
+          </div>
+        </fieldset>
+        <fieldset class="filter-card">
+          <legend>Language</legend>
+          <label for="language" class="sr">Language</label>
           <select id="language">
             <option value="">Any language</option>
           </select>
-        </div>
-        <div class="field">
-          <label for="updated">Updated since</label>
-          <select id="updated">
-            <option value="">Any time</option>
-            <option value="7">Past week</option>
-            <option value="30">Past month</option>
-            <option value="365">Past year</option>
-            <option value="custom">Choose a date</option>
-          </select>
-          <input id="updated-date" type="date" hidden aria-label="Updated on or after">
-        </div>
+        </fieldset>
+        <fieldset class="filter-card">
+          <legend>Last push</legend>
+          <div class="date-pair">
+            <div class="field">
+              <label for="date-from">From</label>
+              <input id="date-from" type="date">
+            </div>
+            <div class="field">
+              <label for="date-to">To</label>
+              <input id="date-to" type="date">
+            </div>
+          </div>
+        </fieldset>
       </div>
-      <p id="filter-help" class="help">Updated since is the last push, the same date on each card. Stars, language, and that date all apply together. Switch back and the earlier walk is still there.</p>
+      <div class="filter-foot">
+        <p id="filter-help" class="help">Dates are the last push shown as Updated on each card. Leave either date empty for no bound.</p>
+        <button type="button" id="new-walk" class="text-button">New walk</button>
+      </div>
       <p id="count" class="count">Looking for repositories with any star count.</p>
       <div class="status" id="status">
         <p id="status-text">Searching GitHub…</p>

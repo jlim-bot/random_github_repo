@@ -89,27 +89,53 @@ h1 {
 }
 
 .filter {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 8px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   padding: 16px 0 14px;
 }
 
-.filter-label,
-.filter-side {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.filter-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
 
-.filter-side { justify-content: flex-end; }
+.filter-card {
+  margin: 0;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(42, 35, 32, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
 
-.filter-extra {
-  grid-column: 1 / -1;
+.filter-card legend {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  width: 100%;
+  padding: 0;
+  margin-bottom: 2px;
+  color: var(--text);
+  font-size: 0.95rem;
+  font-weight: 650;
+}
+
+.date-pair {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 20px;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.filter-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
 }
 
 .field {
@@ -259,9 +285,14 @@ input[type="number"] {
 }
 
 .help, .count, .status {
-  grid-column: 1 / -1;
   margin: 0;
   font-size: 0.92rem;
+}
+
+.filter-card input[type="number"],
+.filter-card select,
+.filter-card input[type="date"] {
+  width: 100%;
 }
 
 .count { color: var(--text); }
@@ -488,12 +519,8 @@ footer p { margin: 0; max-width: 42rem; }
 
 @media (max-width: 720px) {
   .hero { padding-top: 24px; }
-  .filter {
-    grid-template-columns: 1fr;
-    gap: 10px;
-  }
-  .filter-side { justify-content: space-between; }
-  .filter-extra { grid-template-columns: 1fr; }
+  .filter-grid { grid-template-columns: 1fr; }
+  .filter-foot { align-items: flex-start; flex-direction: column; }
   .card:hover { transform: none; }
 }
 

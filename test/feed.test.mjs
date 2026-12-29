@@ -107,9 +107,11 @@ test("creation windows stay in the past when they are present", () => {
 
 test("language and last-push filters stay in every query and result", () => {
   const since = new Date("2026-06-01T00:00:00Z");
+  const until = new Date("2026-06-20T00:00:00Z");
   const feed = createFeed(10, {
     language: "Python",
-    pushedSince: since,
+    pushedSince: until,
+    pushedUntil: since,
     rng: mulberry32(4),
     now: NOW,
   });
@@ -131,7 +133,7 @@ test("language and last-push filters stay in every query and result", () => {
     const pushed = planned.q.match(/pushed:(\S+?)\.\.(\S+?)(?:\s|$)/);
     assert.ok(pushed, planned.q);
     assert.ok(Date.parse(pushed[1]) >= since.getTime() - 1000);
-    assert.ok(Date.parse(pushed[2]) <= NOW().getTime());
+    assert.ok(Date.parse(pushed[2]) <= until.getTime() + 1000);
     if (i === 0) {
       const fresh = feed.observe(planned, {
         total_count: 4,
@@ -140,6 +142,7 @@ test("language and last-push filters stay in every query and result", () => {
           repo(2, "Go", "2026-06-10T00:00:00Z", 20),
           repo(3, "Python", "2020-01-01T00:00:00Z", 20),
           repo(4, "Python", "2026-06-10T00:00:00Z", 3),
+          repo(5, "Python", "2026-06-25T00:00:00Z", 30),
         ],
       });
       assert.deepEqual(fresh.map((item) => item.id), [1]);
