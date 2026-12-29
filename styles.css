@@ -96,17 +96,14 @@ h1 {
 }
 
 .filter-grid {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 12px;
+  position: relative;
 }
 
 .filter-card {
+  position: absolute;
   margin: 0;
   width: max-content;
   max-width: 100%;
-  flex: 0 1 auto;
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 14px;

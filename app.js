@@ -8,6 +8,7 @@ import {
   nextFeedStep,
   normalizeLanguage,
   normalizeMinStars,
+  packCards,
   searchUrl,
   sliderToStars,
   starsToSlider,
@@ -61,6 +62,8 @@ const sessions = new Map();
 let active = null;
 let commitTimer = 0;
 let statusKind = "";
+let filterLayoutFrame = 0;
+let filterLayoutKey = "";
 let calendarAnchor = null;
 let calendarInput = null;
 let calendarMonth = new Date();
@@ -116,6 +119,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") closeCalendar();
 });
 window.addEventListener("resize", () => {
+  scheduleFilterLayout();
   if (!calendar.hidden && calendarAnchor) placeCalendar(calendarAnchor);
 });
 
@@ -167,6 +171,42 @@ function applyInitialQuery() {
 function syncDateButtons() {
   dateFromButton.textContent = dateFrom.value ? displayDate(dateFrom.value) : "Any";
   dateToButton.textContent = dateTo.value ? displayDate(dateTo.value) : "Any";
+  scheduleFilterLayout();
+}
+
+function scheduleFilterLayout() {
+  cancelAnimationFrame(filterLayoutFrame);
+  filterLayoutFrame = requestAnimationFrame(layoutFilterCards);
+}
+
+function layoutFilterCards() {
+  const grid = document.querySelector(".filter-grid");
+  if (!grid) return;
+  const cards = [...grid.children].filter((element) => element.classList.contains("filter-card"));
+  const containerWidth = grid.clientWidth;
+  if (!containerWidth || cards.length === 0) return;
+  const measured = cards.map((card) => {
+    card.style.width = "max-content";
+    card.style.height = "auto";
+    return {
+      w: Math.min(card.offsetWidth, containerWidth),
+      h: card.offsetHeight,
+    };
+  });
+  const key = `${containerWidth}|${measured.map((size) => `${size.w}x${size.h}`).join(",")}`;
+  measured.forEach((size, index) => {
+    cards[index].style.width = `${size.w}px`;
+    cards[index].style.height = `${size.h}px`;
+  });
+  if (key === filterLayoutKey) return;
+  filterLayoutKey = key;
+  const packed = packCards(measured, containerWidth, 12);
+  packed.placed.forEach((item, index) => {
+    cards[index].style.left = `${item.x}px`;
+    cards[index].style.top = `${item.y}px`;
+  });
+  grid.style.height = `${packed.height}px`;
+  if (!calendar.hidden && calendarAnchor) placeCalendar(calendarAnchor);
 }
 
 function displayDate(value) {
@@ -760,3 +800,4 @@ function sleep(ms) {
 }
 
 showSkeletonsStatus();
+scheduleFilterLayout();

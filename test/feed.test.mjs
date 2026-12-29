@@ -8,6 +8,7 @@ import {
   mulberry32,
   nextFeedStep,
   normalizeRepo,
+  packCards,
   searchUrl,
   sliderToStars,
   starsToSlider,
@@ -23,6 +24,20 @@ function starFloor(query) {
   assert.ok(ceiling >= floor);
   return floor;
 }
+
+test("filter cards pack into gaps instead of starting a new row", () => {
+  const packed = packCards([
+    { w: 100, h: 40 },
+    { w: 200, h: 120 },
+    { w: 80, h: 40 },
+  ], 320, 10);
+  assert.deepEqual(packed.placed[0], { x: 0, y: 0, w: 100, h: 40 });
+  assert.equal(packed.placed[1].x, 110);
+  assert.equal(packed.placed[1].y, 0);
+  assert.equal(packed.placed[2].x, 0);
+  assert.equal(packed.placed[2].y, 50);
+  assert.equal(packed.height, 120);
+});
 
 test("the feed keeps fetching while the end of the list is in view", () => {
   assert.equal(nextFeedStep({ rendered: 20, queued: 0, nearEnd: true, exhausted: false, paused: false }), "fetch");
