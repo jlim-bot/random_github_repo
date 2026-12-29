@@ -188,10 +188,9 @@ function layoutFilterCards() {
   const measured = cards.map((card) => {
     card.style.width = "max-content";
     card.style.height = "auto";
-    return {
-      w: Math.min(card.offsetWidth, containerWidth),
-      h: card.offsetHeight,
-    };
+    const w = Math.min(Math.ceil(card.getBoundingClientRect().width) + 1, containerWidth);
+    card.style.width = `${w}px`;
+    return { w, h: Math.ceil(card.getBoundingClientRect().height) };
   });
   const key = `${containerWidth}|${measured.map((size) => `${size.w}x${size.h}`).join(",")}`;
   measured.forEach((size, index) => {
@@ -801,3 +800,7 @@ function sleep(ms) {
 
 showSkeletonsStatus();
 scheduleFilterLayout();
+document.fonts?.ready.then(() => {
+  filterLayoutKey = "";
+  scheduleFilterLayout();
+});

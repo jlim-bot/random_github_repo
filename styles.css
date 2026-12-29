@@ -146,6 +146,7 @@ h1 {
   color: var(--coral-ink);
   font-weight: 700;
   padding: 0 18px;
+  white-space: nowrap;
 }
 
 .walk-button:hover { filter: brightness(1.08); }

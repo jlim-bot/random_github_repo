@@ -66,6 +66,7 @@ export function packCards(sizes, containerWidth, gap = 0) {
     for (const item of placed) {
       candidates.push({ x: item.x + item.w + gap, y: item.y });
       candidates.push({ x: item.x, y: item.y + item.h + gap });
+      candidates.push({ x: 0, y: item.y + item.h + gap });
     }
     let best = null;
     for (const candidate of candidates) {
