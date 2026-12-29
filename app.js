@@ -37,6 +37,7 @@ const LANGUAGE_COLORS = {
 const grid = document.querySelector("#grid");
 const countEl = document.querySelector("#count");
 const statusText = document.querySelector("#status-text");
+const spinner = document.querySelector("#spinner");
 const statusLive = document.querySelector("#status-live");
 const statusAction = document.querySelector("#status-action");
 const slider = document.querySelector("#star-slider");
@@ -525,6 +526,8 @@ function setStatus(kind, text, action) {
     statusKind = kind;
   }
   statusAction.replaceChildren();
+  const loading = kind === "searching" || kind === "waiting" || (kind === "error" && !action);
+  spinner.hidden = !loading;
   if (action) {
     const button = document.createElement("button");
     button.type = "button";
