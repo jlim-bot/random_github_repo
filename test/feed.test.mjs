@@ -9,6 +9,7 @@ import {
   nextFeedStep,
   normalizeRepo,
   packCards,
+  packCardsExhaustive,
   searchUrl,
   sliderToStars,
   starsToSlider,
@@ -44,6 +45,84 @@ test("filter cards pack into gaps instead of starting a new row", () => {
   ], 320, 10);
   assert.equal(row.placed[2].x, 0);
   assert.equal(row.placed[2].y, 110);
+});
+
+function assertValidPack(result, width, gap) {
+  assert.equal(result.placed[0].x, 0);
+  assert.equal(result.placed[0].y, 0);
+  result.placed.forEach((item) => {
+    assert.ok(item.x + item.w <= width + 0.5);
+    assert.ok(item.y >= 0 && item.x >= 0);
+  });
+  for (let i = 0; i < result.placed.length; i += 1) {
+    for (let j = i + 1; j < result.placed.length; j += 1) {
+      const a = result.placed[i];
+      const b = result.placed[j];
+      const separated = a.x + a.w + gap <= b.x || b.x + b.w + gap <= a.x
+        || a.y + a.h + gap <= b.y || b.y + b.h + gap <= a.y;
+      assert.equal(separated, true);
+    }
+  }
+  const height = result.placed.reduce((max, item) => Math.max(max, item.y + item.h), 0);
+  assert.equal(result.height, height);
+}
+
+test("exhaustive packing is never taller than the greedy packer", () => {
+  const rng = mulberry32(42);
+  const samples = [
+    [{ w: 100, h: 40 }, { w: 200, h: 120 }, { w: 80, h: 40 }],
+    [{ w: 100, h: 100 }, { w: 200, h: 100 }, { w: 150, h: 40 }],
+    [{ w: 142, h: 94 }, { w: 439, h: 214 }, { w: 219, h: 94 }, { w: 339, h: 124 }],
+    [{ w: 142, h: 94 }, { w: 358, h: 262 }, { w: 219, h: 94 }, { w: 339, h: 124 }],
+  ];
+  const widths = [320, 375, 760, 768, 1120, 1200];
+  for (let n = 0; n < 40; n += 1) {
+    const count = 3 + Math.floor(rng() * 3);
+    const sizes = [{ w: 80 + Math.floor(rng() * 80), h: 60 + Math.floor(rng() * 40) }];
+    for (let i = 1; i < count; i += 1) {
+      sizes.push({ w: 80 + Math.floor(rng() * 360), h: 50 + Math.floor(rng() * 220) });
+    }
+    samples.push(sizes);
+  }
+  for (const sizes of samples) {
+    for (const width of widths) {
+      const greedy = packCards(sizes, width, 12);
+      const exhaustive = packCardsExhaustive(sizes, width, 12);
+      assert.ok(exhaustive.height <= greedy.height, `${exhaustive.height} > ${greedy.height}`);
+      assertValidPack(exhaustive, width, 12);
+      assert.equal(exhaustive.placed.length, sizes.length);
+    }
+  }
+});
+
+test("a time budget never packs taller than the greedy placer", () => {
+  const rng = mulberry32(9);
+  const sizes = [];
+  for (let i = 0; i < 14; i += 1) {
+    sizes.push({ w: 90 + Math.floor(rng() * 480), h: 50 + Math.floor(rng() * 280) });
+  }
+  const greedy = packCards(sizes, 1200, 12);
+  const limited = packCardsExhaustive(sizes, 1200, 12, { reorder: false, budgetMs: 1 });
+  assert.ok(limited.height <= greedy.height);
+  assert.equal(typeof limited.capped, "boolean");
+  assertValidPack(limited, 1200, 12);
+});
+
+test("exhaustive search shortens a pack the greedy placer leaves tall", () => {
+  const sizes = [
+    { w: 130, h: 103 },
+    { w: 260, h: 251 },
+    { w: 298, h: 205 },
+    { w: 185, h: 260 },
+    { w: 264, h: 221 },
+  ];
+  const greedy = packCards(sizes, 641, 12);
+  const fixed = packCardsExhaustive(sizes, 641, 12, { reorder: false });
+  const reordered = packCardsExhaustive(sizes, 641, 12);
+  assert.ok(fixed.height < greedy.height);
+  assert.ok(reordered.height <= fixed.height);
+  assertValidPack(fixed, 641, 12);
+  assertValidPack(reordered, 641, 12);
 });
 
 test("the feed keeps fetching while the end of the list is in view", () => {
