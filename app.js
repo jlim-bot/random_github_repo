@@ -8,7 +8,7 @@ import {
   nextFeedStep,
   normalizeLanguage,
   normalizeMinStars,
-  packCards,
+  packCardsExhaustive,
   searchUrl,
   sliderToStars,
   starsToSlider,
@@ -199,7 +199,10 @@ function layoutFilterCards() {
   });
   if (key === filterLayoutKey) return;
   filterLayoutKey = key;
-  const packed = packCards(measured, containerWidth, 12);
+  const started = performance.now();
+  // Source order stays Walk, Stars, Language, Last push, so Tab follows that sequence.
+  const packed = packCardsExhaustive(measured, containerWidth, 12, { reorder: false });
+  if (window.__layoutMs) window.__layoutMs.push(performance.now() - started);
   packed.placed.forEach((item, index) => {
     cards[index].style.left = `${item.x}px`;
     cards[index].style.top = `${item.y}px`;
