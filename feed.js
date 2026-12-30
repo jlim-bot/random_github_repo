@@ -93,9 +93,10 @@ export function packCards(sizes, containerWidth, gap = 0) {
 /**
  * Search every legal spot for the lowest pack. The first card stays at the
  * top-left. Cards after the first are also tried in every order when there
- * are at most six of them, unless `options.reorder` is false. Optional
- * `variants` on a card try alternate widths and heights. Ties prefer the
- * topmost, then the leftmost, placement.
+ * are at most six of them, unless `options.reorder` is false. `reorderLimit`
+ * raises that cap. Optional `variants` on a card try alternate widths and
+ * heights. `budgetMs` stops the search early; a stopped search is never
+ * taller than the greedy pack. Ties prefer the topmost, then the leftmost.
  */
 export function packCardsExhaustive(sizes, containerWidth, gap = 0, options = {}) {
   const width = Math.max(0, Number(containerWidth) || 0);
@@ -104,21 +105,32 @@ export function packCardsExhaustive(sizes, containerWidth, gap = 0, options = {}
     index,
     variants: cardVariants(size, width),
   }));
-  if (items.length === 0) return { placed: [], height: 0 };
+  if (items.length === 0) return { placed: [], height: 0, capped: false, nodes: 0 };
   const rest = items.slice(1);
-  const reorder = options.reorder !== false && rest.length <= 6;
+  const reorderLimit = Number.isFinite(options.reorderLimit) ? options.reorderLimit : 6;
+  const reorder = options.reorder !== false && rest.length <= reorderLimit;
   const orders = reorder ? permutations(rest) : [rest];
+  const budgetMs = Number(options.budgetMs);
+  const deadline = budgetMs > 0 ? performance.now() + budgetMs : Infinity;
+  const stats = { nodes: 0, capped: false };
   let best = null;
   for (const order of orders) {
-    const found = searchPlacement([items[0], ...order], width, spacing, best);
+    if (stats.capped) break;
+    const found = searchPlacement([items[0], ...order], width, spacing, best, deadline, stats);
     if (found && layoutBetter(found, best)) best = found;
   }
-  if (!best) return packCards(sizes, width, spacing);
+  if (stats.capped) {
+    const greedy = packCards(sizes, width, spacing);
+    if (!best || greedy.height < best.height) {
+      return { ...greedy, capped: true, nodes: stats.nodes };
+    }
+  }
+  if (!best) return { ...packCards(sizes, width, spacing), capped: stats.capped, nodes: stats.nodes };
   const placed = new Array(items.length);
   for (const item of best.placed) {
     placed[item.index] = { x: item.x, y: item.y, w: item.w, h: item.h };
   }
-  return { placed, height: best.height };
+  return { placed, height: best.height, capped: stats.capped, nodes: stats.nodes };
 }
 
 function cardVariants(size, width) {
@@ -139,11 +151,17 @@ function permutations(list) {
   return result;
 }
 
-function searchPlacement(sequence, width, gap, knownBest) {
+function searchPlacement(sequence, width, gap, knownBest, deadline, stats) {
   let best = knownBest;
   const placed = [];
+  const limited = deadline < Infinity;
 
   function visit(index) {
+    stats.nodes += 1;
+    if (limited && (stats.nodes & 63) === 0 && performance.now() > deadline) {
+      stats.capped = true;
+      return;
+    }
     const used = placed.reduce((max, item) => Math.max(max, item.y + item.h), 0);
     if (best && used > best.height) return;
     if (index === sequence.length) {
@@ -156,7 +174,9 @@ function searchPlacement(sequence, width, gap, knownBest) {
     }
     const spots = index === 0 ? [{ x: 0, y: 0 }] : candidateSpots(placed, gap);
     for (const variant of sequence[index].variants) {
+      if (stats.capped) return;
       for (const spot of spots) {
+        if (stats.capped) return;
         if (width && spot.x + variant.w > width + 0.5) continue;
         if (overlaps(spot.x, spot.y, variant.w, variant.h, placed, gap)) continue;
         const packHeight = Math.max(used, spot.y + variant.h);
@@ -170,6 +190,7 @@ function searchPlacement(sequence, width, gap, knownBest) {
         });
         visit(index + 1);
         placed.pop();
+        if (stats.capped) return;
       }
     }
   }

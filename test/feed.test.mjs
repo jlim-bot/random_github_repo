@@ -95,6 +95,19 @@ test("exhaustive packing is never taller than the greedy packer", () => {
   }
 });
 
+test("a time budget never packs taller than the greedy placer", () => {
+  const rng = mulberry32(9);
+  const sizes = [];
+  for (let i = 0; i < 14; i += 1) {
+    sizes.push({ w: 90 + Math.floor(rng() * 480), h: 50 + Math.floor(rng() * 280) });
+  }
+  const greedy = packCards(sizes, 1200, 12);
+  const limited = packCardsExhaustive(sizes, 1200, 12, { reorder: false, budgetMs: 1 });
+  assert.ok(limited.height <= greedy.height);
+  assert.equal(typeof limited.capped, "boolean");
+  assertValidPack(limited, 1200, 12);
+});
+
 test("exhaustive search shortens a pack the greedy placer leaves tall", () => {
   const sizes = [
     { w: 130, h: 103 },
